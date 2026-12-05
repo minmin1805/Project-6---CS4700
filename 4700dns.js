@@ -9,6 +9,9 @@ let nameExistsMap = new Map();
 
 let mainSocket = null;
 
+let globalRootIp = null;
+const otherServerPort = 60053;
+
 function getParamsHelper(params) {
     let port = null;
     let ipRoot = null;
@@ -277,7 +280,7 @@ function recordsHelper(records) {
     return resultList;
 }
 
-async function packetCreateHelper(data) {
+function convertReceivedPacket(data) {
     let qr = null;
     if(data.flag_qr == true) {
         qr = 1;
@@ -334,7 +337,7 @@ async function packetCreateHelper(data) {
     const updatedAdditional = recordsHelper(data.additionals);
     
 
-    let updatedPacket = {
+    let updatedPacket =  {
         id: data.id,
         qr: qr,
         aa: aa,
@@ -348,6 +351,98 @@ async function packetCreateHelper(data) {
         authority: updatedAuthority,
         additional: updatedAdditional
     }
+    return updatedPacket;
+}
+
+function questionPacketHelper(name, type) {
+    const randomId = Math.floor(Math.random() * 65536);
+
+    const questionPacket = {
+        id: randomId,
+        qr: 0,
+        aa: 0,
+        tc: 0,
+        rd: 0,
+        ra: 0,
+        opcode: 0,
+        rcode: 0,
+        questions: [ { name: name, type: type } ],
+        answers: [],
+        additional: [],
+        authority: []
+    }
+    return questionPacket;
+}
+
+function contactOtherServer(otherServerIp, name, type) {
+    return new Promise((resolve, reject) => {
+        const otherSocket = dgram.createSocket("udp4");
+
+        let assignedId = null;
+        let doneOrNot = false;
+        let timer = null;
+
+        const finishHelper = (result) => {
+            if(doneOrNot) {
+                return;
+            }
+            doneOrNot = true;
+            clearTimeout(timer);
+            otherSocket.close();
+            resolve(result);
+        };
+
+        otherSocket.on("message", (data, remote) => {
+            try {
+                if(remote.address !== otherServerIp || remote.port !== otherServerPort) {
+                    return;
+                }
+                const decodedPacket = dnsPacket.decode(data);
+                const processedPacket = convertReceivedPacket(decodedPacket);
+                if(processedPacket.id !== assignedId) {
+                    return;
+                }
+                if(processedPacket.qr !== 1) {
+                    return;
+                }
+                const questionName = processedPacket.questions[0].name;
+                const questionType = processedPacket.questions[0].type;
+                if(questionName !== name || questionType !== type) {
+                    return;
+                }
+                if(processedPacket.tc == 1) {
+                    finishHelper(null);
+                }
+                else {
+                    finishHelper(processedPacket);
+                }
+            }
+            catch (error) {
+                return;
+            }
+        });
+
+        otherSocket.on("error", (error) => {
+            finishHelper(null);
+        });
+
+        const questionPacket = questionPacketHelper(name, type);
+        assignedId = questionPacket.id;
+        const questionBytes = encodePacketHelper(questionPacket);
+
+        timer = setTimeout(() => {
+            finishHelper(null);
+        }, 1500);
+
+        otherSocket.send(questionBytes, otherServerPort, otherServerIp);
+    });
+}
+
+async function processPacketHelper(data) {
+
+    const updatedPacket = convertReceivedPacket(data);
+    
+    const updatedQuestions = updatedPacket.questions;
 
     updatedPacket.qr = 1;
     updatedPacket.ra = 1;
@@ -450,7 +545,7 @@ function encodePacketHelper(packet) {
 async function handleMessageHelper(data, remote) {
     try {
         const decodedPacket = dnsPacket.decode(data);
-        const processedPacket = await packetCreateHelper(decodedPacket);
+        const processedPacket = await processPacketHelper(decodedPacket);
         const encodedPacket = encodePacketHelper(processedPacket);
 
         mainSocket.send(encodedPacket, remote.port, remote.address);
@@ -464,6 +559,8 @@ async function main() {
 
     const params = process.argv.slice(2);
     const { port, ipRoot, givenZoneFile } = getParamsHelper(params);
+
+    globalRootIp = ipRoot;
 
     await processZoneFile(givenZoneFile);
 
