@@ -1,14 +1,16 @@
+const fs = require('fs');
+
 let ttlGiven = null;
 let originName = null;
 let zoneFileMap = new Map();
 
 function getParamsHelper(params) {
-    const port = null;
-    const ipRoot = null;
-    const givenZoneFile = null;
+    let port = null;
+    let ipRoot = null;
+    let givenZoneFile = null;
 
     if(params[0] == '--port') {
-        port = params[1];
+        port = Number(params[1]);
     }
     else {
         port = 0;
@@ -21,7 +23,7 @@ function getParamsHelper(params) {
 }
 
 function soaHelper(soaExtract) {
-    const name = soaExtract.name;
+    const name = originName;
     const mname = soaExtract.mname;
     const rname = soaExtract.rname;
     const minimum = Number(soaExtract.minimum);
@@ -50,7 +52,7 @@ function soaHelper(soaExtract) {
 
 function nsHelper(givenNSs) {
     let resultList = [];
-    for(const eachNS in givenNSs) {
+    for(const eachNS of givenNSs) {
         let name = eachNS.name;
         if(name == "@") {
             name = originName;
@@ -58,11 +60,15 @@ function nsHelper(givenNSs) {
         else {
             name += "." + originName;
         }
+        let hostName = eachNS.host;
+        if(hostName[hostName.length - 1] !== ".") {
+            hostName += "." + originName;
+        }
         const NSObject = {
             name: name,
             type: "NS",
             ttl: ttlGiven,
-            data: eachNS.host
+            data: hostName
         }
         resultList.push(NSObject);
     }
@@ -71,7 +77,7 @@ function nsHelper(givenNSs) {
 
 function aHelper(givenAs) {
     let resultList = [];
-    for(const eachA in givenAs) {
+    for(const eachA of givenAs) {
         let name = eachA.name;
         if(name == "@") {
             name = originName;
@@ -92,7 +98,7 @@ function aHelper(givenAs) {
 
 function cnameHelper(givenCNames) {
     let resultList = [];
-    for(const eachCName in givenCNames) {
+    for(const eachCName of givenCNames) {
         let name = eachCName.name;
         if(name == "@") {
             name = originName;
@@ -102,7 +108,7 @@ function cnameHelper(givenCNames) {
         }
         let switchedName = eachCName.alias;
         if(switchedName[switchedName.length - 1] !== ".") {
-            switchedName += originName;
+            switchedName += "." + originName;
         }
         const CNameObject = {
             name: name,
@@ -110,13 +116,14 @@ function cnameHelper(givenCNames) {
             ttl: ttlGiven,
             data: switchedName
         }
+        resultList.push(CNameObject);
     }
     return resultList;
 }
 
 function mxHelper(givenMXs) {
     let resultList = [];
-    for(const eachMX in givenMXs) {
+    for(const eachMX of givenMXs) {
         let name = eachMX.name;
         if(name == "@") {
             name = originName;
@@ -124,14 +131,18 @@ function mxHelper(givenMXs) {
         else {
             name += "." + originName;
         }
+        let hostName = eachMX.host;
+        if(hostName[hostName.length - 1] !== ".") {
+            hostName += "." + originName;
+        }
         const MXObject = {
             name: name,
             type: "MX",
             ttl: ttlGiven,
             data: 
             {
-                priority: eachMX.priority,
-                host: eachMX.host
+                preference: eachMX.preference,
+                exchange: hostName
             }
         }
         resultList.push(MXObject);
@@ -141,7 +152,7 @@ function mxHelper(givenMXs) {
 
 function txtHelper(givenTxts) {
     let resultList = [];
-    for(const eachTxt in givenTxts) {
+    for(const eachTxt of givenTxts) {
         let name = eachTxt.name;
         if(name == "@") {
             name = originName;
@@ -149,15 +160,26 @@ function txtHelper(givenTxts) {
         else {
             name += "." + originName;
         }
+        
+        const text = eachTxt.txt.slice(1, eachTxt.txt.length - 1);
         const TxtObject = {
             name: name,
             type: "TXT",
             ttl: ttlGiven,
-            data: Buffer(eachTxt.text)
+            data: Buffer.from(text)
         }
         resultList.push(TxtObject);
     }
+    return resultList;
+}
 
+
+function addToMapHelper(record) {
+    const key = record.name + "|" + record.type;
+    if(!zoneFileMap.has(key)) {
+        zoneFileMap.set(key, []);
+    }
+    zoneFileMap.get(key).push(record);
 }
 
 async function processZoneFile(givenZoneFile) {
@@ -168,8 +190,10 @@ async function processZoneFile(givenZoneFile) {
     ttlGiven = Number(processedZF["$ttl"]);
     const soaExtract = processedZF["soa"];
 
+    //the origin is the full name of the zone, like "example.com." (the soa name is just "@")
+    originName = originExtract;
+
     const processedSoa = soaHelper(soaExtract);
-    originName = processedSoa.name;
 
     const processedNS = nsHelper(processedZF["ns"]);
 
@@ -178,22 +202,22 @@ async function processZoneFile(givenZoneFile) {
     const processedTxt = txtHelper(processedZF["txt"]);
     const processedMXs = mxHelper(processedZF["mx"]);
 
-    zoneFileMap.set(processedSoa.name, processedSoa);
+    addToMapHelper(processedSoa);
 
-    for(const eachNS in processedNS) {
-        zoneFileMap.set(eachNS.name, eachNS);
+    for(const eachNS of processedNS) {
+        addToMapHelper(eachNS);
     }
-    for(const eachA in processedA) {
-        zoneFileMap.set(eachA.name, eachA);
+    for(const eachA of processedA) {
+        addToMapHelper(eachA);
     }
-    for(const eachCName in processedCName) {
-        zoneFileMap.set(eachCName.name, eachCName);
+    for(const eachCName of processedCName) {
+        addToMapHelper(eachCName);
     }
-    for(const eachMX in processedMXs) {
-        zoneFileMap.set(eachMX.name, eachMX);
+    for(const eachMX of processedMXs) {
+        addToMapHelper(eachMX);
     }
-    for(const eachTxt in processedTxt) {
-        zoneFileMap.set(eachTxt.name, eachTxt);
+    for(const eachTxt of processedTxt) {
+        addToMapHelper(eachTxt);
     }
 }
 
