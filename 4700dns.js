@@ -5,6 +5,7 @@ const dnsPacket = require('dns-packet');
 let ttlGiven = null;
 let originName = null;
 let zoneFileMap = new Map();
+let nameExistsMap = new Map();
 
 let mainSocket = null;
 
@@ -184,6 +185,9 @@ function addToMapHelper(record) {
         zoneFileMap.set(key, []);
     }
     zoneFileMap.get(key).push(record);
+
+    //remember that this name has a record (used for the NXDOMAIN check)
+    nameExistsMap.set(record.name, true);
 }
 
 async function processZoneFile(givenZoneFile) {
@@ -347,17 +351,134 @@ async function packetCreateHelper(data) {
         additional: updatedAdditional
     }
 
+    updatedPacket.qr = 1;
+    updatedPacket.ra = 1;
+
+    const firstQuestion = updatedQuestions[0];
+
+    if(!insideZoneHelper(firstQuestion.name)) {
+        //the name is not in my zone, recursion is not written yet so SERVFAIL for now
+        updatedPacket.aa = 0;
+        updatedPacket.rcode = 2;
+    }
+    else {
+        updatedPacket.aa = 1;
+
+        const nsKey = firstQuestion.name + "|NS";
+        if(firstQuestion.type === "NS" && zoneFileMap.has(nsKey)) {
+            //ns question: my own zone goes in the answer, a sub domain goes in the authority
+            for(const eachRecord of zoneFileMap.get(nsKey)) {
+                if(firstQuestion.name === originName) {
+                    updatedPacket.answers.push(eachRecord);
+                }
+                else {
+                    updatedPacket.authority.push(eachRecord);
+                }
+            }
+            //the A records of the name servers (glue) go in additional
+            for(const eachRecord of zoneFileMap.get(nsKey)) {
+                const glueRecords = zoneFileMap.get(eachRecord.data + "|A");
+                if(glueRecords) {
+                    for(const eachGlue of glueRecords) {
+                        updatedPacket.additional.push(eachGlue);
+                    }
+                }
+            }
+        }
+        else {
+            //look for the type, if there is only a cname then follow it (as long as the new name is still in my zone)
+            let currentName = firstQuestion.name;
+            for(let i = 0; i < 10; i++) {
+                const foundRecords = zoneFileMap.get(currentName + "|" + firstQuestion.type);
+                if(foundRecords) {
+                    for(const eachRecord of foundRecords) {
+                        updatedPacket.answers.push(eachRecord);
+                    }
+                    break;
+                }
+
+                const cnameRecords = zoneFileMap.get(currentName + "|CNAME");
+                if(cnameRecords && firstQuestion.type !== "CNAME") {
+                    updatedPacket.answers.push(cnameRecords[0]);
+                    currentName = cnameRecords[0].data;
+                    if(!insideZoneHelper(currentName)) {
+                        break;
+                    }
+                }
+                else {
+                    break;
+                }
+            }
+        }
+
+        //nothing found and the name has no record at all then NXDOMAIN
+        //(if the name exists but not with this type then it stays NOERROR with an empty answer)
+        if(updatedPacket.answers.length === 0 && updatedPacket.authority.length === 0 && !nameExistsMap.has(firstQuestion.name)) {
+            updatedPacket.rcode = 3;
+        }
+    }
+
     return updatedPacket;
 
+}
+
+//check if a name is my zone or under my zone, "www.example.com." is inside "example.com." but "badexample.com." is not
+function insideZoneHelper(name) {
+    if(name === originName || name.endsWith("." + originName)) {
+        return true;
+    }
+    return false;
+}
+
+//turn my packet object into the bytes that i can send
+function encodePacketHelper(packet) {
+    let flags = 0;
+    let rcodeBits = packet.rcode; // transform to bits
+    let aaBits = packet.aa; // transform to bits
+    if(packet.aa === 1) {
+        aaBits = dnsPacket.AUTHORITATIVE_ANSWER;
+    }
+    let rdBits = packet.rd; // transform to bits
+    if(packet.rd === 1) {
+        rdBits = dnsPacket.RECURSION_DESIRED;
+    }
+    let raBits = packet.ra; // transform to bits
+    if(packet.ra === 1) {
+        raBits = dnsPacket.RECURSION_AVAILABLE;
+    }
+    //combine the bits
+
+    flags = rcodeBits + aaBits + rdBits + raBits;
+
+    let packetType = null;
+    if(packet.qr === 0) {
+        packetType = "query";
+    }
+    else {
+        packetType = "response";
+    }
+
+    return dnsPacket.encode({
+        id: packet.id,
+        type: packetType,
+        flags: flags,
+        questions: packet.questions,
+        answers: packet.answers,
+        additionals: packet.additional,
+        authorities: packet.authority
+    });
 }
 
 async function handleMessageHelper(data, remote) {
     try {
         const decodedPacket = dnsPacket.decode(data);
         const processedPacket = await packetCreateHelper(decodedPacket);
+        const encodedPacket = encodePacketHelper(processedPacket);
+
+        mainSocket.send(encodedPacket, remote.port, remote.address);
     }
     catch (error) {
-
+        console.error(error);
     }
 }
 
@@ -371,6 +492,10 @@ async function main() {
     mainSocket = dgram.createSocket("udp4");
     mainSocket.on("message", async (data, remote) => {
         handleMessageHelper(data, remote);
+    });
+
+    mainSocket.bind(port, "127.0.0.1", () => {
+        console.log("Bound to port " + mainSocket.address().port);
     });
     
 
