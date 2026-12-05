@@ -185,8 +185,6 @@ function addToMapHelper(record) {
         zoneFileMap.set(key, []);
     }
     zoneFileMap.get(key).push(record);
-
-    //remember that this name has a record (used for the NXDOMAIN check)
     nameExistsMap.set(record.name, true);
 }
 
@@ -355,79 +353,59 @@ async function packetCreateHelper(data) {
     updatedPacket.ra = 1;
 
     const firstQuestion = updatedQuestions[0];
+    let originWithDot = "." + originName;
+    const key = firstQuestion.name + "|" + firstQuestion.type;
 
-    if(!insideZoneHelper(firstQuestion.name)) {
-        //the name is not in my zone, recursion is not written yet so SERVFAIL for now
+    if(firstQuestion.type == "A") {
+        if(firstQuestion.name === originName || firstQuestion.name.endsWith(originWithDot)) {
+            //search if it has a cname record
+            if(zoneFileMap.has(firstQuestion.name + "|" + "CNAME")) {
+                const cnameRecord = zoneFileMap.get(firstQuestion.name + "|" + "CNAME")[0];
+                updatedPacket.aa = 1;
+                updatedPacket.answers.push(cnameRecord);
+                if(cnameRecord.data.endsWith(originWithDot) && zoneFileMap.has(cnameRecord.data + "|" + "A")) {
+                    for(const eachRecord of zoneFileMap.get(cnameRecord.data + "|" + "A")) {
+                        updatedPacket.answers.push(eachRecord);
+                    }
+                }
+            }
+        }
+    }
+
+
+
+    if(firstQuestion.name !== originName && !firstQuestion.name.endsWith(originWithDot)) {
         updatedPacket.aa = 0;
         updatedPacket.rcode = 2;
     }
+    else if(zoneFileMap.has(key)) {
+        updatedPacket.aa = 1
+        for(const eachRecord of zoneFileMap.get(key)) {
+            updatedPacket.answers.push(eachRecord);
+        }
+        //ns case
+        if(firstQuestion.type == "NS") {
+            for(const eachRecord of zoneFileMap.get(key)) {
+                const aRecords = zoneFileMap.get(eachRecord.data + "|" + "A");
+                    for(const eachARecord of aRecords) {
+                        updatedPacket.additional.push(eachARecord);
+                    }
+            }
+            if(firstQuestion.name !== originName) {
+                updatedPacket.authority = updatedPacket.answers;
+                updatedPacket.answers = [];
+            }
+        }
+    }
     else {
         updatedPacket.aa = 1;
-
-        const nsKey = firstQuestion.name + "|NS";
-        if(firstQuestion.type === "NS" && zoneFileMap.has(nsKey)) {
-            //ns question: my own zone goes in the answer, a sub domain goes in the authority
-            for(const eachRecord of zoneFileMap.get(nsKey)) {
-                if(firstQuestion.name === originName) {
-                    updatedPacket.answers.push(eachRecord);
-                }
-                else {
-                    updatedPacket.authority.push(eachRecord);
-                }
-            }
-            //the A records of the name servers (glue) go in additional
-            for(const eachRecord of zoneFileMap.get(nsKey)) {
-                const glueRecords = zoneFileMap.get(eachRecord.data + "|A");
-                if(glueRecords) {
-                    for(const eachGlue of glueRecords) {
-                        updatedPacket.additional.push(eachGlue);
-                    }
-                }
-            }
-        }
-        else {
-            //look for the type, if there is only a cname then follow it (as long as the new name is still in my zone)
-            let currentName = firstQuestion.name;
-            for(let i = 0; i < 10; i++) {
-                const foundRecords = zoneFileMap.get(currentName + "|" + firstQuestion.type);
-                if(foundRecords) {
-                    for(const eachRecord of foundRecords) {
-                        updatedPacket.answers.push(eachRecord);
-                    }
-                    break;
-                }
-
-                const cnameRecords = zoneFileMap.get(currentName + "|CNAME");
-                if(cnameRecords && firstQuestion.type !== "CNAME") {
-                    updatedPacket.answers.push(cnameRecords[0]);
-                    currentName = cnameRecords[0].data;
-                    if(!insideZoneHelper(currentName)) {
-                        break;
-                    }
-                }
-                else {
-                    break;
-                }
-            }
-        }
-
-        //nothing found and the name has no record at all then NXDOMAIN
-        //(if the name exists but not with this type then it stays NOERROR with an empty answer)
-        if(updatedPacket.answers.length === 0 && updatedPacket.authority.length === 0 && !nameExistsMap.has(firstQuestion.name)) {
+        if(updatedPacket.answers.length === 0 && !nameExistsMap.has(firstQuestion.name)) {
             updatedPacket.rcode = 3;
         }
     }
 
     return updatedPacket;
 
-}
-
-//check if a name is my zone or under my zone, "www.example.com." is inside "example.com." but "badexample.com." is not
-function insideZoneHelper(name) {
-    if(name === originName || name.endsWith("." + originName)) {
-        return true;
-    }
-    return false;
 }
 
 //turn my packet object into the bytes that i can send
