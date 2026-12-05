@@ -1,8 +1,12 @@
 const fs = require('fs');
+const dgram = require('dgram');
+const dnsPacket = require('dns-packet');
 
 let ttlGiven = null;
 let originName = null;
 let zoneFileMap = new Map();
+
+let mainSocket = null;
 
 function getParamsHelper(params) {
     let port = null;
@@ -190,7 +194,6 @@ async function processZoneFile(givenZoneFile) {
     ttlGiven = Number(processedZF["$ttl"]);
     const soaExtract = processedZF["soa"];
 
-    //the origin is the full name of the zone, like "example.com." (the soa name is just "@")
     originName = originExtract;
 
     const processedSoa = soaHelper(soaExtract);
@@ -221,6 +224,142 @@ async function processZoneFile(givenZoneFile) {
     }
 }
 
+function addDotToNameHelper(questions) {
+    let resultList = [];
+    for(const eachQuestion of questions) {
+        const questionObject = {
+            name: fixNameHelper(eachQuestion.name),
+            type: eachQuestion.type
+        }
+        resultList.push(questionObject);
+    }
+    return resultList;
+}
+
+function fixNameHelper(name) {
+    let fixedName = name.toLowerCase();
+    if(fixedName[fixedName.length - 1] !== ".") {
+        fixedName += ".";
+    }
+    return fixedName;
+}
+
+function recordsHelper(records) {
+
+    let resultList = [];
+    for(const eachRecord of records) {
+        if(eachRecord.type === "OPT") {
+            continue;
+        }
+
+        let data = eachRecord.data;
+        if(eachRecord.type === "NS" || eachRecord.type === "CNAME") {
+            data = fixNameHelper(eachRecord.data);
+        }
+        else if(eachRecord.type === "MX") {
+            data = 
+            {
+                preference: eachRecord.data.preference,
+                exchange: fixNameHelper(eachRecord.data.exchange)
+            }
+        }
+
+        const recordObject = {
+            name: fixNameHelper(eachRecord.name),
+            type: eachRecord.type,
+            ttl: eachRecord.ttl,
+            data: data
+        }
+        resultList.push(recordObject);
+    }
+    return resultList;
+}
+
+async function packetCreateHelper(data) {
+    let qr = null;
+    if(data.flag_qr == true) {
+        qr = 1;
+    }
+    else {
+        qr = 0;
+    }
+    let aa = null;
+    if(data.flag_aa == true) {
+        aa = 1;
+    }
+    else {
+        aa = 0;
+    }
+    let tc = null;
+    if(data.flag_tc == true) {
+        tc = 1;
+    }
+    else {
+        tc = 0;
+    }
+    let rd = null;
+    if(data.flag_rd == true) {
+        rd = 1;
+    }
+    else {
+        rd = 0;
+    }
+    let ra = null;
+    if(data.flag_ra == true) {
+        ra = 1;
+    }
+    else {
+        ra = 0;
+    }
+    let rcode = null;
+    if(data.rcode == "NOERROR") {
+        rcode = 0;
+    }
+    else if(data.rcode == "SERVFAIL") {
+        rcode = 2;
+    }
+    else if(data.rcode == "NXDOMAIN") {
+        rcode = 3;
+    }
+    else {
+        rcode = 5;
+    }
+
+    const updatedQuestions = addDotToNameHelper(data.questions);
+
+    const updatedAnswers = recordsHelper(data.answers);
+    const updatedAuthority = recordsHelper(data.authorities);
+    const updatedAdditional = recordsHelper(data.additionals);
+    
+
+    let updatedPacket = {
+        id: data.id,
+        qr: qr,
+        aa: aa,
+        tc: tc,
+        rd: rd,
+        ra: ra,
+        opcode: 0,
+        rcode: rcode,
+        questions: updatedQuestions,
+        answers: updatedAnswers,
+        authority: updatedAuthority,
+        additional: updatedAdditional
+    }
+
+    return updatedPacket;
+
+}
+
+async function handleMessageHelper(data, remote) {
+    try {
+        const decodedPacket = dnsPacket.decode(data);
+        const processedPacket = await packetCreateHelper(decodedPacket);
+    }
+    catch (error) {
+
+    }
+}
 
 async function main() {
 
@@ -228,6 +367,13 @@ async function main() {
     const { port, ipRoot, givenZoneFile } = getParamsHelper(params);
 
     await processZoneFile(givenZoneFile);
+
+    mainSocket = dgram.createSocket("udp4");
+    mainSocket.on("message", async (data, remote) => {
+        handleMessageHelper(data, remote);
+    });
+    
+
 }
 
 main();
