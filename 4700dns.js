@@ -376,6 +376,7 @@ function questionPacketHelper(name, type) {
 
 async function searchRoundHelper(questionName, questionType) {
     let currentIp = globalRootIp;
+    let currentZone = null;
 
     for(let currentTry = 0; currentTry < 10; currentTry++) {
         let currentReply = await loopOtherServer(currentIp, questionName, questionType);
@@ -384,6 +385,7 @@ async function searchRoundHelper(questionName, questionType) {
             return null;
         }
 
+        bailiwickHelper(currentReply, currentZone);
 
         if(currentReply.answers.length !== 0) {
             return currentReply;
@@ -438,6 +440,7 @@ async function searchRoundHelper(questionName, questionType) {
                         else {
                             const nextIp = eachAdditionalRd.data;
                             currentIp = nextIp;
+                            currentZone = eachAuthorityRd.name;
                             foundNextIp = true;
                             break;
                         }
@@ -460,6 +463,66 @@ async function searchRoundHelper(questionName, questionType) {
     return null;
 }
 
+function bailiwickHelper(currentReply, rootName) {
+
+    const filteredAnswers = [];
+    const filteredAuthority = [];
+    const filteredAdditional = [];
+    
+    if(currentReply.answers.length !== 0) {
+        for(const eachAnswer of currentReply.answers) {
+            if(eachAnswer.name == rootName) {
+                filteredAnswers.push(eachAnswer);
+            }
+            else if(eachAnswer.name.endsWith("." + rootName)) {
+                filteredAnswers.push(eachAnswer);
+            }
+            else if(rootName == null) {
+                filteredAnswers.push(eachAnswer);
+            }
+            else {
+                continue;
+            }
+        }
+    }
+    if(currentReply.authority.length !== 0) {
+        for(const eachAuthority of currentReply.authority) {
+            if(eachAuthority.name == rootName) {
+                filteredAuthority.push(eachAuthority);
+            }
+            else if(eachAuthority.name.endsWith("." + rootName)) {
+                filteredAuthority.push(eachAuthority);
+            }
+            else if(rootName == null) {
+                filteredAuthority.push(eachAuthority);
+            }
+            else {
+                continue;
+            }
+        }
+    }
+    if(currentReply.additional.length !== 0) {
+        for(const eachAdditional of currentReply.additional) {
+            if(eachAdditional.name == rootName) {
+                filteredAdditional.push(eachAdditional);
+            }
+            else if(eachAdditional.name.endsWith("." + rootName)) {
+                filteredAdditional.push(eachAdditional);
+            }
+            else if(rootName == null) {
+                filteredAdditional.push(eachAdditional);
+            }
+            else {
+                continue;
+            }
+        }
+    }
+    currentReply.answers = filteredAnswers;
+    currentReply.authority = filteredAuthority;
+    currentReply.additional = filteredAdditional;
+    return currentReply;
+}
+
 async function recurseHelper(questionName, questionType) {
     let currentName = questionName;
     let answerList = [];
@@ -472,9 +535,6 @@ async function recurseHelper(questionName, questionType) {
         }
         lastReply = currentReply;
 
-        if(currentReply.answers.length == 0) {
-
-        }
 
 
         for(const eachAnswer of currentReply.answers) {
