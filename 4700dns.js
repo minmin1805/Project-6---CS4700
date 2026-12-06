@@ -12,6 +12,8 @@ let mainSocket = null;
 let globalRootIp = null;
 const otherServerPort = 60053;
 
+let cacheTTMap = new Map();
+
 function getParamsHelper(params) {
     let port = null;
     let ipRoot = null;
@@ -523,10 +525,55 @@ function bailiwickHelper(currentReply, rootName) {
     return currentReply;
 }
 
+function checkCacheHelper(key) {
+
+    if(cacheTTMap.has(key)) {
+        const cacheRecord = cacheTTMap.get(key);
+        const currentTime = Date.now();
+
+        if(currentTime < cacheRecord.livedTime) {
+            let timeDiff = cacheRecord.livedTime - currentTime;
+            let timeAsSec = timeDiff / 1000;
+
+
+            if(timeAsSec < 1) {  
+                timeAsSec = 1;
+            }
+            const cachedAnswers = [];
+
+            for(const eachAnswer of cacheRecord.answers) {
+                cachedAnswers.push({ 
+                    name: eachAnswer.name, 
+                    type: eachAnswer.type, 
+                    ttl: timeAsSec, data: 
+                    eachAnswer.data });
+            }
+            return { 
+
+                answers: cachedAnswers, 
+                rcode: cacheRecord.rcode, 
+                authority: cacheRecord.authority, 
+                additional: cacheRecord.additional 
+            };
+
+        }
+        else {
+            cacheTTMap.delete(key);
+            return;
+        }
+
+    }
+}
+
 async function recurseHelper(questionName, questionType) {
     let currentName = questionName;
     let answerList = [];
     let lastReply = null;
+
+    //check if cacheTTLMap has the record
+    const searchedKey = questionName + "|" + questionType;
+    checkCacheHelper(searchedKey);
+
 
     for(let currentRound = 0; currentRound < 10; currentRound++) {
         const currentReply = await searchRoundHelper(currentName, questionType);
@@ -556,6 +603,33 @@ async function recurseHelper(questionName, questionType) {
     }
 
     lastReply.answers = answerList;
+
+    if(lastReply.rcode === 0 && answerList.length !== 0) {
+
+        let smallestTime = Number.MAX_SAFE_INTEGER;
+
+        for(const i = 0; i < answerList.length; i++) {
+            const currentAns = answerList[i];
+            if(currentAns.ttl < smallestTime) {
+                smallestTime = currentAns.ttl;
+                
+            }
+        }
+
+        const timeAsMilli = smallestTime * 1000;
+        
+        const cacheObj = {
+            answers: answerList,
+            authority: lastReply.authority,
+            additional: lastReply.additional,
+            rcode: lastReply.rcode,
+            livedTime: Date.now() + timeAsMilli
+        }
+
+        cacheTTMap.set(searchedKey, cacheObj);
+        
+    }
+
     return lastReply;
 }
 
