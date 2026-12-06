@@ -374,11 +374,85 @@ function questionPacketHelper(name, type) {
     return questionPacket;
 }
 
+async function recurseHelper(questionName, questionType) {
+    let currentIp = globalRootIp;
+
+    for(let currentTry = 0; currentTry < 10; currentTry++) {
+        let currentReply = await loopOtherServer(currentIp, questionName, questionType);
+
+        if(currentReply === null) {
+            return null;
+        }
+
+        if(currentReply.answers.length !== 0) {
+            return currentReply;
+        }
+        else {
+            if(currentReply.authority.length == 0) {
+                return currentReply;
+            }
+            else {
+                const authorityRds = currentReply.authority;
+                const additionalRds = currentReply.additional;
+                let foundNextIp = false;
+                let foundNs = false;
+                for(const eachAuthorityRd of authorityRds) {
+                    const currentType = eachAuthorityRd.type;
+                    if(currentType !== "NS") {
+                        continue;
+                    }
+                    foundNs = true;
+                    const differentName = eachAuthorityRd.data;
+
+                    for(const eachAdditionalRd of additionalRds) {
+                        if(eachAdditionalRd.type !== "A") {
+                            continue;
+                        }
+                        if(eachAdditionalRd.name !== differentName) {
+                            continue;
+                        }
+                        else {
+                            const nextIp = eachAdditionalRd.data;
+                            currentIp = nextIp;
+                            foundNextIp = true;
+                            break;
+                        }
+                    }
+                    if(foundNextIp) {
+                        break;
+                    }
+                }
+                if(foundNextIp === false) {
+                    if(foundNs) {
+                        return null;
+                    }
+                    return currentReply;
+                }
+            }
+        }
+
+
+    }
+    return null;
+}
+
+async function  loopOtherServer(otherServerIp, questionName, questionType) {
+
+    for(let currentTry = 0; currentTry < 10; currentTry++) {
+        const response = await contactOtherServer(otherServerIp, questionName, questionType);
+        if(response !== null) {
+            return response;
+        }
+    }
+    return null;
+}
+
 function contactOtherServer(otherServerIp, name, type) {
     return new Promise((resolve, reject) => {
         const otherSocket = dgram.createSocket("udp4");
 
         let assignedId = null;
+
         let doneOrNot = false;
         let timer = null;
 
@@ -389,6 +463,7 @@ function contactOtherServer(otherServerIp, name, type) {
             doneOrNot = true;
             clearTimeout(timer);
             otherSocket.close();
+
             resolve(result);
         };
 
@@ -407,6 +482,7 @@ function contactOtherServer(otherServerIp, name, type) {
                 }
                 const questionName = processedPacket.questions[0].name;
                 const questionType = processedPacket.questions[0].type;
+
                 if(questionName !== name || questionType !== type) {
                     return;
                 }
