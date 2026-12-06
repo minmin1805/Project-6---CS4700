@@ -836,13 +836,6 @@ function encodePacketHelper(packet) {
     });
 }
 
-function sendErrorHelper(decodedPacket, rcodeNumber, remote) {
-    const errorPacket = convertReceivedPacket(decodedPacket);
-    errorPacket.qr = 1;
-    errorPacket.ra = 1;
-    errorPacket.rcode = rcodeNumber;
-    mainSocket.send(encodePacketHelper(errorPacket), remote.port, remote.address);
-}
 
 function rcodeHelper(packet) {
     packet.rcode = 5;
