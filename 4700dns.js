@@ -55,6 +55,7 @@ function soaHelper(soaExtract) {
         ttl: ttlGiven,
         data: 
         {
+            
             mname: mname,
             rname: rname,
             serial: serial,
@@ -62,6 +63,7 @@ function soaHelper(soaExtract) {
             refresh: refresh,
             expire: expire,
             minimum: minimum
+
         }
     }
     return soaObject;
@@ -176,7 +178,7 @@ function mxHelper(givenMXs) {
             ttl: ttlGiven,
             data: 
             {
-                preference: eachMX.preference,
+                 preference: eachMX.preference,
                 exchange: hostName
             }
         }
@@ -190,6 +192,7 @@ function txtHelper(givenTxts) {
     let resultList = [];
     for(const eachTxt of givenTxts) {
         let name = eachTxt.name;
+
         //if @ then it is the origin name
         if(name == "@") {
             name = originName;
@@ -214,6 +217,7 @@ function txtHelper(givenTxts) {
 //helper function to add a record to the map
 function addToMapHelper(record) {
     const key = record.name + "|" + record.type;
+    
     //if the map does not have it then add it
     if(!zoneFileMap.has(key)) {
         zoneFileMap.set(key, []);
@@ -271,6 +275,7 @@ async function processZoneFile(givenZoneFile) {
 function addDotToNameHelper(questions) {
     let resultList = [];
     for(const eachQuestion of questions) {
+
         const questionObject = {
             //add the dot to the name
             name: fixNameHelper(eachQuestion.name),
@@ -278,6 +283,7 @@ function addDotToNameHelper(questions) {
         }
         resultList.push(questionObject);
     }
+
     return resultList;
 }
 
@@ -314,13 +320,14 @@ function recordsHelper(records) {
                 preference: eachRecord.data.preference,
                 exchange: fixNameHelper(eachRecord.data.exchange)
             }
+
         }
 
         const recordObject = {
             name: fixNameHelper(eachRecord.name),
             type: eachRecord.type,
             ttl: eachRecord.ttl,
-            data: data
+             data: data
         }
         resultList.push(recordObject);
     }
@@ -334,6 +341,7 @@ function convertReceivedPacket(data) {
     let qr = null;
     if(data.flag_qr == true) {
         qr = 1;
+
     }
     else {
         qr = 0;
@@ -348,6 +356,7 @@ function convertReceivedPacket(data) {
     let tc = null;
     if(data.flag_tc == true) {
         tc = 1;
+
     }
     else {
         tc = 0;
@@ -367,6 +376,7 @@ function convertReceivedPacket(data) {
         ra = 0;
     }
     let rcode = null;
+
     if(data.rcode == "NOERROR") {
         rcode = 0;
     }
@@ -376,6 +386,7 @@ function convertReceivedPacket(data) {
     else if(data.rcode == "NXDOMAIN") {
         rcode = 3;
     }
+
     else {
         rcode = 5;
     }
@@ -403,6 +414,7 @@ function convertReceivedPacket(data) {
         answers: updatedAnswers,
         authority: updatedAuthority,
         additional: updatedAdditional
+
     }
     return updatedPacket;
 }
@@ -429,7 +441,9 @@ function questionPacketHelper(name, type) {
         answers: [],
         additional: [],
         authority: []
+
     }
+
     return questionPacket;
 }
 
@@ -444,6 +458,7 @@ async function searchRoundHelper(questionName, questionType) {
 
             if(currentReply === null) {
             return null;
+
         }
 
         //apply the baliwick filter
@@ -464,14 +479,17 @@ async function searchRoundHelper(questionName, questionType) {
                 // and the server replies with that same name's ns record but in authority 
                 if(questionType == "NS") {
                     const matchtNameArray = [];
+
                     for(const eachAuthorityRd of authorityRds) {
                         if(eachAuthorityRd.type !== "NS") {
                             continue;
                         }
+
                         else {
                             if(eachAuthorityRd.name === questionName) {
                                 matchtNameArray.push(eachAuthorityRd);
                             }
+
                         }
                     }
                     //if there are records then we can return it
@@ -483,6 +501,7 @@ async function searchRoundHelper(questionName, questionType) {
                     else {
                         return null;
                     }
+                    
                 }
 
                 let foundNextIp = false;
@@ -491,13 +510,16 @@ async function searchRoundHelper(questionName, questionType) {
                 //loop through all of the authority records (must have this because the answer is empty and the 
                 // reply only says who to ask next, like the ns in authority is the server and the coresponding ip is in additional)
                 for(const eachAuthorityRd of authorityRds) {
+
                     const currentType = eachAuthorityRd.type;
                     //if it is not an ns record then skip it
                     if(currentType !== "NS") {
                         continue;
                     }
                     foundNs = true;
+
                     const differentName = eachAuthorityRd.data;
+
 
                     //loop through additiona records to find the ip
                     for(const eachAdditionalRd of additionalRds) {
@@ -542,14 +564,17 @@ function bailiwickHelper(currentReply, rootName) {
     const filteredAuthority = [];
     const filteredAdditional = [];
     
+
     //loop through answers and apply the filter
     if(currentReply.answers.length !== 0) {
         for(const eachAnswer of currentReply.answers) {
+
 
             //if 2 names matche exactly then add it
             if(eachAnswer.name == rootName) {
                 filteredAnswers.push(eachAnswer);
             }
+
             //if it ends with the root name then add it
             else if(eachAnswer.name.endsWith("." + rootName)) {
                 filteredAnswers.push(eachAnswer);
@@ -558,6 +583,7 @@ function bailiwickHelper(currentReply, rootName) {
             else if(rootName == null) {
                 filteredAnswers.push(eachAnswer);
             }
+
             else {
                 continue;
             }

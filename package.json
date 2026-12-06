@@ -1,0 +1,16 @@
+{
+  "name": "js-with-libs",
+  "version": "1.0.0",
+  "main": "index.js",
+  "scripts": {
+    "test": "echo \"Error: no test specified\" && exit 1"
+  },
+  "keywords": [],
+  "author": "",
+  "license": "ISC",
+  "description": "",
+  "dependencies": {
+    "dns-packet": "^5.6.1",
+    "dns-zonefile": "^0.3.3"
+  }
+}
