@@ -374,7 +374,7 @@ function questionPacketHelper(name, type) {
     return questionPacket;
 }
 
-async function recurseHelper(questionName, questionType) {
+async function searchRoundHelper(questionName, questionType) {
     let currentIp = globalRootIp;
 
     for(let currentTry = 0; currentTry < 10; currentTry++) {
@@ -395,6 +395,28 @@ async function recurseHelper(questionName, questionType) {
             else {
                 const authorityRds = currentReply.authority;
                 const additionalRds = currentReply.additional;
+
+                if(questionType == "NS") {
+                    const matchtNameArray = [];
+                    for(const eachAuthorityRd of authorityRds) {
+                        if(eachAuthorityRd.type !== "NS") {
+                            continue;
+                        }
+                        else {
+                            if(eachAuthorityRd.name === questionName) {
+                                matchtNameArray.push(eachAuthorityRd);
+                            }
+                        }
+                    }
+                    if(matchtNameArray.length !== 0) {
+                        currentReply.answers = matchtNameArray;
+                        currentReply.authority = [];
+                        return currentReply;
+                    }
+                    else {
+                        return null;
+                    }
+                }
 
                 let foundNextIp = false;
                 let foundNs = false;
@@ -436,6 +458,45 @@ async function recurseHelper(questionName, questionType) {
 
     }
     return null;
+}
+
+async function recurseHelper(questionName, questionType) {
+    let currentName = questionName;
+    let answerList = [];
+    let lastReply = null;
+
+    for(let currentRound = 0; currentRound < 10; currentRound++) {
+        const currentReply = await searchRoundHelper(currentName, questionType);
+        if(currentReply === null) {
+            return null;
+        }
+        lastReply = currentReply;
+
+        if(currentReply.answers.length == 0) {
+
+        }
+
+
+        for(const eachAnswer of currentReply.answers) {
+            answerList.push(eachAnswer);
+        }
+
+        if(currentReply.answers.length === 0) {
+            break;
+        }
+
+        //case where client ask for A record and then next round it retuns a CNAME record so keep searching
+        const lastAnswer = currentReply.answers[currentReply.answers.length - 1];
+        if(lastAnswer.type == "CNAME" && questionType !== "CNAME") {
+            currentName = lastAnswer.data;
+        }
+        else {
+            break;
+        }
+    }
+
+    lastReply.answers = answerList;
+    return lastReply;
 }
 
 async function  loopOtherServer(otherServerIp, questionName, questionType) {
