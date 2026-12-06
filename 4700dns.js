@@ -380,9 +380,10 @@ async function recurseHelper(questionName, questionType) {
     for(let currentTry = 0; currentTry < 10; currentTry++) {
         let currentReply = await loopOtherServer(currentIp, questionName, questionType);
 
-        if(currentReply === null) {
+            if(currentReply === null) {
             return null;
         }
+
 
         if(currentReply.answers.length !== 0) {
             return currentReply;
@@ -394,6 +395,7 @@ async function recurseHelper(questionName, questionType) {
             else {
                 const authorityRds = currentReply.authority;
                 const additionalRds = currentReply.additional;
+
                 let foundNextIp = false;
                 let foundNs = false;
                 for(const eachAuthorityRd of authorityRds) {
@@ -473,6 +475,7 @@ function contactOtherServer(otherServerIp, name, type) {
                     return;
                 }
                 const decodedPacket = dnsPacket.decode(data);
+
                 const processedPacket = convertReceivedPacket(decodedPacket);
                 if(processedPacket.id !== assignedId) {
                     return;
@@ -486,6 +489,8 @@ function contactOtherServer(otherServerIp, name, type) {
                 if(questionName !== name || questionType !== type) {
                     return;
                 }
+
+
                 if(processedPacket.tc == 1) {
                     finishHelper(null);
                 }
@@ -493,6 +498,7 @@ function contactOtherServer(otherServerIp, name, type) {
                     finishHelper(processedPacket);
                 }
             }
+
             catch (error) {
                 return;
             }
@@ -546,8 +552,19 @@ async function processPacketHelper(data) {
 
 
     if(firstQuestion.name !== originName && !firstQuestion.name.endsWith(originWithDot)) {
-        updatedPacket.aa = 0;
+        //test for recursion
+        const recurseResult = await recurseHelper(firstQuestion.name, firstQuestion.type);
+        if(recurseResult === null) {
         updatedPacket.rcode = 2;
+        }
+        //update packet with recurse result + update flags
+        else {
+            updatedPacket.answers = recurseResult.answers;
+            updatedPacket.additional = recurseResult.additional;
+            updatedPacket.authority = recurseResult.authority;
+            updatedPacket.aa = 0;
+            updatedPacket.rcode = recurseResult.rcode;
+        }
     }
     else if(zoneFileMap.has(key)) {
         updatedPacket.aa = 1
