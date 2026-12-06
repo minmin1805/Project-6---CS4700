@@ -384,7 +384,7 @@ function convertReceivedPacket(data) {
     const updatedQuestions = addDotToNameHelper(data.questions);
 
     //construct records for answer, authority and additional
-    const updatedAnswers = (data.answers);
+    const updatedAnswers = recordsHelper(data.answers);
     const updatedAuthority = recordsHelper(data.authorities);
     const updatedAdditional = recordsHelper(data.additionals);
     
