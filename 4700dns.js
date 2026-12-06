@@ -533,7 +533,7 @@ function checkCacheHelper(key) {
 
         if(currentTime < cacheRecord.livedTime) {
             let timeDiff = cacheRecord.livedTime - currentTime;
-            let timeAsSec = timeDiff / 1000;
+            let timeAsSec = Math.floor(timeDiff / 1000);
 
 
             if(timeAsSec < 1) {  
@@ -572,7 +572,10 @@ async function recurseHelper(questionName, questionType) {
 
     //check if cacheTTLMap has the record
     const searchedKey = questionName + "|" + questionType;
-    checkCacheHelper(searchedKey);
+    const cachedReply = checkCacheHelper(searchedKey);
+    if(cachedReply) {
+        return cachedReply;
+    }
 
 
     for(let currentRound = 0; currentRound < 10; currentRound++) {
@@ -608,7 +611,7 @@ async function recurseHelper(questionName, questionType) {
 
         let smallestTime = Number.MAX_SAFE_INTEGER;
 
-        for(const i = 0; i < answerList.length; i++) {
+        for(let i = 0; i < answerList.length; i++) {
             const currentAns = answerList[i];
             if(currentAns.ttl < smallestTime) {
                 smallestTime = currentAns.ttl;
@@ -748,7 +751,10 @@ async function processPacketHelper(data) {
 
     if(firstQuestion.name !== originName && !firstQuestion.name.endsWith(originWithDot)) {
         //test for recursion
-        const recurseResult = await recurseHelper(firstQuestion.name, firstQuestion.type);
+        let recurseResult = null;
+        if(updatedPacket.rd === 1) {
+            recurseResult = await recurseHelper(firstQuestion.name, firstQuestion.type);
+        }
         if(recurseResult === null) {
         updatedPacket.rcode = 2;
         }
@@ -830,9 +836,57 @@ function encodePacketHelper(packet) {
     });
 }
 
+function sendErrorHelper(decodedPacket, rcodeNumber, remote) {
+    const errorPacket = convertReceivedPacket(decodedPacket);
+    errorPacket.qr = 1;
+    errorPacket.ra = 1;
+    errorPacket.rcode = rcodeNumber;
+    mainSocket.send(encodePacketHelper(errorPacket), remote.port, remote.address);
+}
+
+function rcodeHelper(packet) {
+    packet.rcode = 5;
+    packet.ra = 1;
+    return packet;
+}
+
+function setServfailHelper(packet) {
+    packet.rcode = 2;
+    packet.ra = 1;
+    return packet;
+}
+
 async function handleMessageHelper(data, remote) {
+    let decodedPacket = null;
     try {
-        const decodedPacket = dnsPacket.decode(data);
+        decodedPacket = dnsPacket.decode(data);
+
+        if(remote.address !== "127.0.0.1") {
+            const processedPacket = convertReceivedPacket(decodedPacket);
+            const changedRcode = rcodeHelper(processedPacket);
+
+            mainSocket.send(encodePacketHelper(changedRcode), remote.port, remote.address);
+            return;
+        }
+
+        if(decodedPacket.type === "response") {
+            return;
+        }
+
+
+        if(decodedPacket.questions.length === 0) {
+            return;
+        }
+
+        const questionLenth = decodedPacket.questions.length;
+        if(questionLenth > 1) {
+            const processedPacket = convertReceivedPacket(decodedPacket);
+            const setServfail = setServfailHelper(processedPacket);
+
+            mainSocket.send(encodePacketHelper(setServfail), remote.port, remote.address);
+            return;
+        }
+
         const processedPacket = await processPacketHelper(decodedPacket);
         const encodedPacket = encodePacketHelper(processedPacket);
 
